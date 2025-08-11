@@ -2,6 +2,9 @@
 import socket
 import re
 import argparse
+from cryptography.hazmat.primitives.asymmetric import rsa, padding
+from cryptography.hazmat.primitives import serialization, hashes
+from cryptography.fernet import Fernet
 
 DEFAULT_PORT = 2222
 parser = argparse.ArgumentParser()
@@ -20,17 +23,32 @@ print(user, host, port)
 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 s.connect((host, port))
 s.send(user.encode())
+
+pem_len = int.from_bytes(s.recv(4), 'big')
+public_pem_data = s.recv(pem_len)
+while len(public_pem_data) < pem_len:
+    public_pem_data += s.recv(pem_len - len(public_pem_data))
+server_public_key = serialization.load_pem_public_key(public_pem_data)
+
+sym_key = Fernet.generate_key()
+enc_sym_key = server_public_key.encrypt(sym_key,
+                                        padding.OAEP(mgf=padding.MGF1(algorithm=hashes.SHA256()),
+                                                    algorithm=hashes.SHA256(),
+                                                    label=None))
+s.send(enc_sym_key)
+cipher = Fernet(sym_key)
 print("You are connected to nssh server. Type 'exit' to quit.")
 
 while True:
     cmd = input("nssh> ").strip()
     if not cmd:
         continue
-    s.send(cmd.encode())
+    enc_cmd = cipher.encrypt(cmd.encode())
+    s.send(enc_cmd)
     if cmd == "exit":
         break
     data = s.recv(4096)
-    print("\n" + data.decode())
+    print("\n" + cipher.decrypt(data).decode())
 s.close()
 
         
